@@ -117,6 +117,7 @@ static const ConfigurationOption internal_options[] = {
     DUCKDB_GLOBAL(DisabledOptimizersSetting),
     DUCKDB_SETTING_CALLBACK(DuckDBAPISetting),
     DUCKDB_SETTING(DynamicOrFilterThresholdSetting),
+    DUCKDB_SETTING(EnableBufferLoggingSetting),
     DUCKDB_SETTING_CALLBACK(EnableExternalAccessSetting),
     DUCKDB_SETTING_CALLBACK(EnableExternalFileCacheSetting),
     DUCKDB_SETTING(EnableFSSTVectorsSetting),
@@ -201,16 +202,15 @@ static const ConfigurationOption internal_options[] = {
     DUCKDB_SETTING(WalAutocheckpointEntriesSetting),
     DUCKDB_SETTING_CALLBACK(WarningsAsErrorsSetting),
     DUCKDB_SETTING(WriteBufferRowGroupCountSetting),
-    DUCKDB_SETTING(ZstdMinStringLengthSetting),
-    FINAL_SETTING};
+    DUCKDB_SETTING(ZstdMinStringLengthSetting),    FINAL_SETTING};
 
-static const ConfigurationAlias setting_aliases[] = {DUCKDB_SETTING_ALIAS("memory_limit", 97),
-                                                     DUCKDB_SETTING_ALIAS("null_order", 41),
-                                                     DUCKDB_SETTING_ALIAS("profiling_output", 116),
-                                                     DUCKDB_SETTING_ALIAS("user", 131),
-                                                     DUCKDB_SETTING_ALIAS("wal_autocheckpoint", 24),
-                                                     DUCKDB_SETTING_ALIAS("worker_threads", 130),
-                                                     FINAL_ALIAS};
+static const ConfigurationAlias setting_aliases[] = {DUCKDB_SETTING_ALIAS("memory_limit", 98),
+    DUCKDB_SETTING_ALIAS("null_order", 41),
+    DUCKDB_SETTING_ALIAS("profiling_output", 117),
+    DUCKDB_SETTING_ALIAS("user", 132),
+    DUCKDB_SETTING_ALIAS("wal_autocheckpoint", 24),
+    DUCKDB_SETTING_ALIAS("worker_threads", 131),
+                                                    FINAL_ALIAS};
 
 vector<ConfigurationOption> DBConfig::GetOptions() {
 	vector<ConfigurationOption> options;

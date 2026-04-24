@@ -431,6 +431,13 @@
         "default_value": "50"
     },
     {
+        "name": "enable_buffer_logging",
+        "description": "Whether to enable buffer logging.",
+        "type": "BOOLEAN",
+        "default_scope": "global",
+        "default_value": "false"
+    },
+    {
         "name": "enable_external_access",
         "description": "Allow the database to access external state (through e.g. loading/installing modules, COPY TO/FROM, CSV \"\n\t    \"readers, pandas replacement scans, etc)",
         "type": "BOOLEAN",

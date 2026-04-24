@@ -49,6 +49,7 @@ void BuiltinFunctions::RegisterSQLiteFunctions() {
 	DuckDBViewsFun::RegisterFunction(*this);
 	EnableLoggingFun::RegisterFunction(*this);
 	EnableProfilingFun::RegisterFunction(*this);
+	EnableBufferLoggingFun::RegisterFunction(*this);
 	TestAllTypesFun::RegisterFunction(*this);
 	TestVectorTypesFun::RegisterFunction(*this);
 }
