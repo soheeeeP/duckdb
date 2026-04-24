@@ -35,6 +35,8 @@ struct LogConfig {
 	constexpr static const char *IN_MEMORY_STORAGE_NAME = "memory";
 	constexpr static const char *STDOUT_STORAGE_NAME = "stdout";
 	constexpr static const char *FILE_STORAGE_NAME = "file";
+    /* @note LogStorage type명 const 추가 */
+	constexpr static const char *BUFFER_STORAGE_NAME = "buffer";
 
 	constexpr static LogLevel DEFAULT_LOG_LEVEL = LogLevel::LOG_INFO;
 	constexpr static const char *DEFAULT_LOG_STORAGE = IN_MEMORY_STORAGE_NAME;

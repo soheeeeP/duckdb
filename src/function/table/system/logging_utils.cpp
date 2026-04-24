@@ -9,6 +9,74 @@
 #include "duckdb/main/database.hpp"
 
 namespace duckdb {
+/* @note buffer pool의 block lifecycle 모니터링을 위한 로그를 파일로 출력하기 위한 table func
+ * DuckDB 내부 가이드라인(pragma_functions.cpp:127)에 따라 CALL enable_buffer_logging(...) 형태로 구현
+ */
+class EnableBufferLoggingBindData : public TableFunctionData {
+public:
+    EnableBufferLoggingBindData() {
+    }
+	
+    case_insensitive_map_t<Value> storage_config;
+	LogConfig config;
+	vector<string> log_types_to_set;
+};
+
+static unique_ptr<FunctionData> BindEnableBufferLogging(ClientContext &context, TableFunctionBindInput &input,
+                                                        vector<LogicalType> &return_types, vector<string> &names) {
+	auto result = make_uniq<EnableBufferLoggingBindData>();
+
+	for (const auto &param : input.named_parameters) {
+		auto key = StringUtil::Lower(param.first);
+		if (key == "storage_path") {
+			result->storage_config["path"] = param.second;
+		} else {
+			throw InvalidInputException("enable_buffer_logging: unknown named parameter: %s", param.first.c_str());
+		}
+	}
+
+	result->config.storage = LogConfig::BUFFER_STORAGE_NAME;
+
+	return_types.emplace_back(LogicalType::BOOLEAN);
+	names.emplace_back("Success");
+
+	return std::move(result);
+}
+
+static void EnableBufferLogging(ClientContext &context, TableFunctionInput &data, DataChunk &output) {
+	auto bind_data = data.bind_data->Cast<EnableBufferLoggingBindData>();
+
+	DUCKDB_LOG_WARNING(context, "The buffer logging custom settings have been changed so you may lose duckdb default loggings.")
+
+	auto &log_manager = context.db->GetLogManager();
+
+    /* @note manager가 관리하는 storage를 BufferLogStorage로 변경 */
+	log_manager.SetConfig(*context.db, bind_data.config);
+
+	if (bind_data.log_types_to_set.empty()) {
+		log_manager.SetEnableLogging(true);
+		log_manager.SetLogMode(LogMode::LEVEL_ONLY);
+	} else {
+		log_manager.SetEnableStructuredLoggers(bind_data.log_types_to_set);
+	}
+
+    /* @note storage_path가 지정된 경우, 파일 경로 반영 */
+	if (!bind_data.storage_config.empty()) {
+		log_manager.UpdateLogStorageConfig(*context.db, bind_data.storage_config);
+	}
+
+}
+
+/* @note enable_buffer_logging 테이블 함수 정의
+ * src/function/pragma/pragma_functions.cpp:127-129
+ */
+void EnableBufferLoggingFun::RegisterFunction(BuiltinFunctions &set) {
+	auto enable_fun = TableFunction("enable_buffer_logging", {}, EnableBufferLogging, BindEnableBufferLogging, nullptr, nullptr);
+
+    /* @note storage_path named parameter 선언 */
+	enable_fun.named_parameters.emplace("storage_path", LogicalType::VARCHAR);
+	set.AddFunction(enable_fun);
+}
 
 class EnableLoggingBindData : public TableFunctionData {
 public:

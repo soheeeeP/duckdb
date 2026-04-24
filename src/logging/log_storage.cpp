@@ -774,4 +774,86 @@ void InMemoryLogStorage::InitializeScan(LogStorageScanState &state) const {
 	    .InitializeScan(in_mem_scan_state.scan_state, ColumnDataScanProperties::DISALLOW_ZERO_COPY);
 }
 
+/* @note write 순서를 보장하기 위해 로그를 바로 파일에 쓰도록 설정 (buffer_limit=1)
+ * single-thread 환경에서는 문제가 없기 때문에, 로깅병목을 줄이고 싶다면 크기를 조정하는 것도 가능
+ * multi-thread 환경에서도 timestamp를 사용하고 있다면 순서복원 가능
+*/
+BufferLogStorage::BufferLogStorage(DatabaseInstance &db_p)
+    : BufferingLogStorage(db_p, 1, false), db(db_p) {
+}
+
+BufferLogStorage::~BufferLogStorage() {
+}
+
+void BufferLogStorage::UpdateConfigInternal(DatabaseInstance &db_p, case_insensitive_map_t<Value> &config) {
+	auto config_copy = config;
+
+	vector<string> to_remove;
+	for (const auto &it : config_copy) {
+		if (StringUtil::Lower(it.first) == "path") {
+			file_path = it.second.ToString();
+			file_writer.reset();
+			InitializeFileWriter();
+            to_remove.push_back(it.first);
+		}
+	}
+
+	for (const auto &it : to_remove) {
+		config_copy.erase(it);
+	}
+
+	BufferingLogStorage::UpdateConfigInternal(db_p, config_copy);
+}
+
+void BufferLogStorage::InitializeFileWriter() {
+    auto &fs = db.GetFileSystem();
+
+    auto pos = file_path.find_last_of("/\\");
+    if (pos != file_path.npos) {
+        fs.CreateDirectoriesRecursive(file_path.substr(0, pos));
+    }
+
+    FileOpenFlags flags;
+
+    if (!fs.FileExists(file_path)) {
+        /* @note 파일이 존재하지 않으면, FILE_FLAGS_FILE_CREATE_NEW */
+        flags = FileFlags::FILE_FLAGS_DISABLE_LOGGING |
+                FileFlags::FILE_FLAGS_WRITE |
+                FileFlags::FILE_FLAGS_FILE_CREATE_NEW |
+                FileCompressionType::UNCOMPRESSED;
+    } else {
+        /* @note 파일이 존재하면, FILE_FLAGS_APPEND */
+        flags = FileFlags::FILE_FLAGS_DISABLE_LOGGING |
+                FileFlags::FILE_FLAGS_WRITE |
+                FileFlags::FILE_FLAGS_APPEND;
+    }
+
+    file_writer = make_uniq<BufferedFileWriter>(fs, file_path, flags);
+}
+
+/* @note ALL_LOGS 스키마의 컬럼 중 message(index 9)만 파일에 기록
+ * 각 로그 엔트리는 '\n'으로 구분되며, file_writer가 미초기화 상태면 첫 flush 시 지연 초기화 */
+void BufferLogStorage::FlushChunk(LoggingTargetTable table, DataChunk &chunk) {
+    if (chunk.size() == 0) {
+        return;
+    }
+    if (!file_writer) {
+        InitializeFileWriter();
+    }
+
+    // ALL_LOGS schema: context_id, scope, connection_id, transaction_id, query_id, thread,
+    //                  timestamp, log_type, level, message  (message is last, index 9)
+    static constexpr idx_t MESSAGE_COL = 9;
+    auto &message_vec = chunk.data[MESSAGE_COL];
+    auto messages = FlatVector::GetData<string_t>(message_vec);
+
+    string output;
+    for (idx_t i = 0; i < chunk.size(); i++) {
+        output += messages[i].GetString();
+        output += "\n";
+    }
+    file_writer->WriteData((const_data_ptr_t)output.c_str(), output.size());
+    file_writer->Flush();
+}
+
 } // namespace duckdb

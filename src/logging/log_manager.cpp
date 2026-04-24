@@ -183,6 +183,9 @@ void LogManager::SetLogStorageInternal(DatabaseInstance &db, const string &stora
 		log_storage = make_shared_ptr<StdOutLogStorage>(db);
 	} else if (storage_name_to_lower == LogConfig::FILE_STORAGE_NAME) {
 		log_storage = make_shared_ptr<FileLogStorage>(db);
+	} else if (storage_name_to_lower == LogConfig::BUFFER_STORAGE_NAME) {
+        /* @note BufferLogStorage 분기 추가 */
+		log_storage = make_shared_ptr<BufferLogStorage>(db);
 	} else if (registered_log_storages.find(storage_name_to_lower) != registered_log_storages.end()) {
 		log_storage = registered_log_storages[storage_name_to_lower];
 	} else {

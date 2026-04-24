@@ -352,4 +352,29 @@ private:
 	map<LoggingTargetTable, unique_ptr<ColumnDataCollection>> log_storage_buffers;
 };
 
+/* @note BufferLogStorage: stdout 로그를 파일로 출력하기 위해 정의한 별도의 LogStorage 클래스 */
+class BufferLogStorage : public BufferingLogStorage {
+public:
+    explicit BufferLogStorage(DatabaseInstance &db);
+    ~BufferLogStorage() override;
+
+    const string GetStorageName() override {
+        return "BufferLogStorage";
+    }
+
+protected:
+    /* @note buffering한 로그 chunk를 파일로 flush */
+    void FlushChunk(LoggingTargetTable table, DataChunk &chunk) override;
+    /* @note path 설정을 받아서 파일 저장 경로를 동적으로 변경 */
+    void UpdateConfigInternal(DatabaseInstance &db, case_insensitive_map_t<Value> &config) override;
+
+private:
+    DatabaseInstance &db;
+    unique_ptr<BufferedFileWriter> file_writer;
+    string file_path;
+
+    /* @note 파일을 저장할 디렉토리를 생성하고 BufferedFileWriter를 초기화 */
+    void InitializeFileWriter();
+};
+
 } // namespace duckdb
