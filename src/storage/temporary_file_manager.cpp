@@ -1,6 +1,7 @@
 #include "duckdb/storage/temporary_file_manager.hpp"
 
 #include "duckdb/common/enum_util.hpp"
+#include "duckdb/storage/buffer/buffer_log.hpp"
 #include "duckdb/parallel/task_scheduler.hpp"
 #include "duckdb/storage/buffer/temporary_file_information.hpp"
 #include "duckdb/main/database.hpp"
@@ -536,6 +537,15 @@ idx_t TemporaryFileManager::WriteTemporaryBuffer(block_id_t block_id, FileBuffer
 	D_ASSERT(index.IsValid());
 
 	handle->WriteTemporaryBuffer(buffer, index.block_index.GetIndex(), compressed_buffer);
+	if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+		BUF_LOG("[BUF] %llu tid=%llu SPILL_WRITE block_id=%lld orig_size=%llu spill_size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)block_id,
+		        (unsigned long long)buffer.AllocSize(),
+		        (unsigned long long)static_cast<idx_t>(compression_result.size),
+		        FileBufferTypeToString(buffer.GetBufferType()));
+	}
 
 	compression_adaptivity.Update(compression_result.level, time_before_ns);
 	return static_cast<idx_t>(compression_result.size);
@@ -655,6 +665,15 @@ unique_ptr<FileBuffer> TemporaryFileManager::ReadTemporaryBuffer(QueryContext co
 
 	// before the reusable buffer is given,
 	auto buffer = handle->ReadTemporaryBuffer(context, index, std::move(reusable_buffer));
+	if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+		BUF_LOG("[BUF] %llu tid=%llu SPILL_READ block_id=%lld spill_size=%llu orig_size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)id,
+		        (unsigned long long)static_cast<idx_t>(index.identifier.size),
+		        (unsigned long long)buffer->AllocSize(),
+		        FileBufferTypeToString(buffer->GetBufferType()));
+	}
 	{
 		// remove the block (and potentially erase the temp file)
 		TemporaryFileManagerLock lock(manager_lock);
@@ -668,7 +687,15 @@ idx_t TemporaryFileManager::DeleteTemporaryBuffer(block_id_t id) {
 	auto index = GetTempBlockIndex(lock, id);
 	auto handle = GetFileHandle(lock, index.identifier);
 	EraseUsedBlock(lock, id, *handle, index);
-	return static_cast<idx_t>(index.identifier.size);
+	const auto spill_size = static_cast<idx_t>(index.identifier.size);
+	if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+		BUF_LOG("[BUF] %llu tid=%llu SPILL_DELETE block_id=%lld spill_size=%llu\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)id,
+		        (unsigned long long)spill_size);
+	}
+	return spill_size;
 }
 
 vector<TemporaryFileInformation> TemporaryFileManager::GetTemporaryFiles() {

@@ -7,6 +7,8 @@
 #include "duckdb/storage/buffer/buffer_handle.hpp"
 #include "duckdb/storage/buffer/buffer_pool.hpp"
 #include "duckdb/storage/buffer_manager.hpp"
+#include "duckdb/storage/buffer/buffer_log.hpp"
+#include "duckdb/main/settings.hpp"
 
 namespace duckdb {
 
@@ -150,6 +152,14 @@ BlockHandle::BlockHandle(BlockManager &block_manager, block_id_t block_id_p, Mem
       block_header_size(block_manager.GetBlockHeaderSize()), block_id(block_id_p),
       memory_p(make_shared_ptr<BlockMemory>(block_manager.GetBufferManager(), block_id_p, tag_p, block_alloc_size)),
       memory(*memory_p) {
+	if (Settings::Get<EnableBufferLoggingSetting>(block_manager.GetBufferManager().GetDatabase())) {
+		BUF_LOG("[BUF] %llu tid=%llu REGISTER block_id=%lld alloc_size=%llu loaded=0 type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)block_id,
+		        (unsigned long long)block_alloc_size,
+		        FileBufferTypeToString(memory.GetBufferType()));
+	}
 }
 
 BlockHandle::BlockHandle(BlockManager &block_manager, block_id_t block_id_p, MemoryTag tag_p,
@@ -160,9 +170,26 @@ BlockHandle::BlockHandle(BlockManager &block_manager, block_id_t block_id_p, Mem
       memory_p(make_shared_ptr<BlockMemory>(block_manager.GetBufferManager(), block_id_p, tag_p, std::move(buffer_p),
                                             destroy_buffer_upon_p, size_p, std::move(reservation))),
       memory(*memory_p) {
+	if (Settings::Get<EnableBufferLoggingSetting>(block_manager.GetBufferManager().GetDatabase())) {
+		BUF_LOG("[BUF] %llu tid=%llu REGISTER block_id=%lld alloc_size=%llu loaded=1 size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)block_id,
+		        (unsigned long long)block_alloc_size,
+		        (unsigned long long)size_p,
+		        FileBufferTypeToString(memory.GetBufferType()));
+	}
 }
 
 BlockHandle::~BlockHandle() { // NOLINT: allow internal exceptions
+	if (Settings::Get<EnableBufferLoggingSetting>(block_manager.GetBufferManager().GetDatabase())) {
+		BUF_LOG("[BUF] %llu tid=%llu DESTROY block_id=%lld alloc_size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (long long)block_id,
+		        (unsigned long long)block_alloc_size,
+		        FileBufferTypeToString(memory.GetBufferType()));
+	}
 	// Early-out for temporary blocks.
 	if (block_id >= MAXIMUM_BLOCK) {
 		return;
@@ -232,6 +259,16 @@ BufferHandle BlockHandle::Load(QueryContext context, unique_ptr<FileBuffer> reus
 	}
 	memory.SetState(BlockState::BLOCK_LOADED);
 	memory.SetReaders(1);
+
+	if (Settings::Get<EnableBufferLoggingSetting>(block_manager.GetBufferManager().GetDatabase())) {
+		BUF_LOG("[BUF] %llu tid=%llu LOAD_DISK block_id=%llu alloc_size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (unsigned long long)BlockId(),
+		        (unsigned long long)GetBlockAllocSize(),
+		        FileBufferTypeToString(memory.GetBufferType()));
+	}
+
 	return BufferHandle(shared_from_this(), memory.GetBuffer());
 }
 

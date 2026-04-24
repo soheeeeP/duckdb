@@ -13,6 +13,7 @@
 #include "duckdb/storage/block_allocator.hpp"
 #include "duckdb/common/encryption_functions.hpp"
 #include "duckdb/main/settings.hpp"
+#include "duckdb/storage/buffer/buffer_log.hpp"
 
 namespace duckdb {
 
@@ -72,6 +73,7 @@ StandardBufferManager::StandardBufferManager(DatabaseInstance &db, string tmp)
 	for (idx_t i = 0; i < MEMORY_TAG_COUNT; i++) {
 		evicted_data_per_tag[i] = 0;
 	}
+	buffer_pool.SetDatabase(db);
 }
 
 StandardBufferManager::~StandardBufferManager() {
@@ -319,11 +321,21 @@ BufferHandle StandardBufferManager::Pin(const QueryContext &context, shared_ptr<
 		if (block_memory.GetState() == BlockState::BLOCK_LOADED) {
 			// the block is loaded, increment the reader count and set the BufferHandle
 			buf = handle->Load(context);
+
 		}
 		required_memory = block_memory.GetMemoryUsage();
 	}
 
 	if (buf.IsValid()) {
+		if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+			BUF_LOG("[BUF] %llu tid=%llu PIN(LOADED) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+			        (unsigned long long)BufLogTimestamp(),
+			        (unsigned long long)BufLogThreadId(),
+			        (unsigned long long)handle->BlockId(),
+			        (unsigned long long)handle->GetBlockAllocSize(),
+			        FileBufferTypeToString(block_memory.GetBufferType()),
+			        (unsigned long long)buffer_pool.GetUsedMemory());
+		}
 		return buf; // the block was already loaded, return it without holding the BlockHandle's lock
 	}
 
@@ -340,12 +352,30 @@ BufferHandle StandardBufferManager::Pin(const QueryContext &context, shared_ptr<
 		// the block is loaded, increment the reader count and return a pointer to the handle
 		reservation.Resize(0);
 		buf = handle->Load(context);
+		if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+			BUF_LOG("[BUF] %llu tid=%llu PIN(LOADED_RACE) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+			        (unsigned long long)BufLogTimestamp(),
+			        (unsigned long long)BufLogThreadId(),
+			        (unsigned long long)handle->BlockId(),
+			        (unsigned long long)handle->GetBlockAllocSize(),
+			        FileBufferTypeToString(block_memory.GetBufferType()),
+			        (unsigned long long)buffer_pool.GetUsedMemory());
+		}
 	} else {
 		// now we can actually load the current block
 		D_ASSERT(block_memory.GetReaders() == 0);
 		buf = handle->Load(context, std::move(reusable_buffer));
 		if (!buf.IsValid()) {
 			reservation.Resize(0);
+			if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+				BUF_LOG("[BUF] %llu tid=%llu PIN(DESTROYED) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+				        (unsigned long long)BufLogTimestamp(),
+				        (unsigned long long)BufLogThreadId(),
+				        (unsigned long long)handle->BlockId(),
+				        (unsigned long long)handle->GetBlockAllocSize(),
+				        FileBufferTypeToString(block_memory.GetBufferType()),
+				        (unsigned long long)buffer_pool.GetUsedMemory());
+			}
 			return buf; // Buffer was destroyed (e.g., due to DestroyBufferUpon::Eviction)
 		}
 		auto &memory_charge = block_memory.GetMemoryCharge(lock);
@@ -357,6 +387,15 @@ BufferHandle StandardBufferManager::Pin(const QueryContext &context, shared_ptr<
 			block_memory.ChangeMemoryUsage(lock, delta);
 		}
 		D_ASSERT(block_memory.GetMemoryUsage() == block_memory.GetBuffer(lock)->AllocSize());
+		if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+			BUF_LOG("[BUF] %llu tid=%llu PIN(LOAD) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+			        (unsigned long long)BufLogTimestamp(),
+			        (unsigned long long)BufLogThreadId(),
+			        (unsigned long long)handle->BlockId(),
+			        (unsigned long long)handle->GetBlockAllocSize(),
+			        FileBufferTypeToString(block_memory.GetBufferType()),
+			        (unsigned long long)buffer_pool.GetUsedMemory());
+		}
 	}
 
 	// we should have a valid BufferHandle by now, either because the block was already loaded, or because we loaded it
@@ -407,8 +446,26 @@ void StandardBufferManager::Unpin(shared_ptr<BlockHandle> &handle) {
 			VerifyZeroReaders(lock, handle);
 			if (block_memory.MustAddToEvictionQueue()) {
 				purge = buffer_pool.AddToEvictionQueue(handle);
+				if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+					BUF_LOG("[BUF] %llu tid=%llu UNPIN(EVICTION) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+					        (unsigned long long)BufLogTimestamp(),
+					        (unsigned long long)BufLogThreadId(),
+					        (unsigned long long)handle->BlockId(),
+					        (unsigned long long)handle->GetBlockAllocSize(),
+					        FileBufferTypeToString(block_memory.GetBufferType()),
+					        (unsigned long long)buffer_pool.GetUsedMemory());
+				}
 			} else {
 				block_memory.Unload(lock);
+				if (Settings::Get<EnableBufferLoggingSetting>(db)) {
+					BUF_LOG("[BUF] %llu tid=%llu UNPIN(UNLOAD) block_id=%llu alloc_size=%llu type=%s pool_usage=%llu\n",
+					        (unsigned long long)BufLogTimestamp(),
+					        (unsigned long long)BufLogThreadId(),
+					        (unsigned long long)handle->BlockId(),
+					        (unsigned long long)handle->GetBlockAllocSize(),
+					        FileBufferTypeToString(block_memory.GetBufferType()),
+					        (unsigned long long)buffer_pool.GetUsedMemory());
+				}
 			}
 		}
 	}

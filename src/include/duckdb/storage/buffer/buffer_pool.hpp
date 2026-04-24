@@ -19,6 +19,7 @@
 
 namespace duckdb {
 
+class DatabaseInstance;
 class TemporaryMemoryManager;
 class ObjectCache;
 struct EvictionQueue;
@@ -182,6 +183,13 @@ protected:
 	BlockAllocator &block_allocator;
 	//! Per-database singleton object cache managed by buffer pool.
 	optional_ptr<ObjectCache> object_cache = nullptr;
+	//! Optional pointer to the owning DatabaseInstance, used for reading settings (e.g. enable_buffer_logging).
+	DatabaseInstance *db_instance = nullptr;
+
+public:
+	void SetDatabase(DatabaseInstance &db) {
+		db_instance = &db;
+	}
 };
 
 } // namespace duckdb

@@ -7,6 +7,7 @@
 #include "duckdb/logging/logging.hpp"
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/database.hpp"
+#include "duckdb/storage/buffer/buffer_log.hpp"
 
 namespace duckdb {
 /* @note buffer pool의 block lifecycle 모니터링을 위한 로그를 파일로 출력하기 위한 table func
@@ -63,6 +64,11 @@ static void EnableBufferLogging(ClientContext &context, TableFunctionInput &data
     /* @note storage_path가 지정된 경우, 파일 경로 반영 */
 	if (!bind_data.storage_config.empty()) {
 		log_manager.UpdateLogStorageConfig(*context.db, bind_data.storage_config);
+
+		auto it = bind_data.storage_config.find("path");
+		if (it != bind_data.storage_config.end()) {
+			SetBufLogFile(it->second.ToString().c_str());
+		}
 	}
 
 }

@@ -9,6 +9,7 @@
 #include "duckdb/storage/block_allocator.hpp"
 #include "duckdb/storage/object_cache.hpp"
 #include "duckdb/storage/temporary_memory_manager.hpp"
+#include "duckdb/storage/buffer/buffer_log.hpp"
 
 namespace duckdb {
 
@@ -109,6 +110,8 @@ public:
 	eviction_queue_t q;
 	//! Debug-only: atomic holding the eviction queue sleep setting.
 	atomic<idx_t> debug_eviction_queue_sleep;
+	//! Whether memory logging is currently enabled for this queue (set from PurgeQueue which has db access).
+	atomic<bool> memory_logging_enabled {false};
 
 private:
 	//! We trigger a purge of the eviction queue every INSERT_INTERVAL insertions
@@ -163,6 +166,15 @@ void EvictionQueue::Purge() {
 	// - we want to keep the LRU characteristic alive
 	if (approx_q_size < purge_size * EARLY_OUT_MULTIPLIER) {
 		return;
+	}
+
+	if (memory_logging_enabled.load(std::memory_order_relaxed)) {
+		BUF_LOG("[BUF] %llu tid=%llu QUEUE_PURGE_START approx_q_size=%llu dead_nodes=%llu purge_size=%llu\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (unsigned long long)approx_q_size,
+		        (unsigned long long)total_dead_nodes.load(),
+		        (unsigned long long)purge_size);
 	}
 
 	// There are two types of situations.
@@ -237,6 +249,16 @@ void EvictionQueue::PurgeIteration(const idx_t purge_size) {
 	q.enqueue_bulk(purge_nodes.begin(), alive_nodes);
 
 	total_dead_nodes -= actually_dequeued - alive_nodes;
+
+	if (memory_logging_enabled.load(std::memory_order_relaxed)) {
+		BUF_LOG("[BUF] %llu tid=%llu QUEUE_PURGE_ITER purge_size=%llu dequeued=%llu alive=%llu dead=%llu\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (unsigned long long)purge_size,
+		        (unsigned long long)actually_dequeued,
+		        (unsigned long long)alive_nodes,
+		        (unsigned long long)(actually_dequeued - alive_nodes));
+	}
 }
 
 BufferPool::BufferPool(BlockAllocator &block_allocator, idx_t maximum_memory, bool track_eviction_timestamps,
@@ -257,7 +279,17 @@ BufferPool::BufferPool(BlockAllocator &block_allocator, idx_t maximum_memory, bo
 BufferPool::~BufferPool() {
 }
 
+/* @note 블록 unpin 시 1회만 호출되므로 Settings::Get을 캐싱할 필요가 없음 */
 bool BufferPool::AddToEvictionQueue(shared_ptr<BlockHandle> &handle) {
+	if (Settings::Get<EnableBufferLoggingSetting>(handle->GetMemory().GetBufferManager().GetDatabase())) {
+		BUF_LOG("[BUF] %llu tid=%llu EVICT_ENQUEUE block_id=%llu alloc_size=%llu type=%s\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        (unsigned long long)handle->BlockId(),
+		        (unsigned long long)handle->GetBlockAllocSize(),
+		        FileBufferTypeToString(handle->GetMemory().GetBufferType()));
+	}
+
 	auto &memory = handle->GetMemory();
 	auto &queue = GetEvictionQueueForBlockMemory(memory);
 
@@ -384,17 +416,43 @@ BufferPool::EvictionResult BufferPool::EvictBlocksInternal(EvictionQueue &queue,
 		return {true, std::move(r)};
 	}
 
+	/* @note 여러 개의 Eviction thread가 Settings::Get 호출을 동시에 수행하는 경우를 피하기 위해 람다 진입 전에 한 번만 읽어 캐싱
+	 * db_instance가 null(초기화 전)이면 로깅 비활성화로 처리 */
+	const bool buf_logging_enabled = db_instance && Settings::Get<EnableBufferLoggingSetting>(*db_instance);
+
 	queue.IterateUnloadableBlocks([&](BufferEvictionNode &, const shared_ptr<BlockMemory> &handle, BlockLock &lock) {
+		const auto evicted_block_id = handle->BlockId();
+		const auto evicted_type = handle->GetBufferType();
+		const auto evicted_size = handle->GetMemoryUsage();
+
 		// hooray, we can unload the block
 		if (buffer && handle->GetBuffer(lock)->AllocSize() == extra_memory) {
 			// we can re-use the memory directly
 			*buffer = handle->UnloadAndTakeBlock(lock);
+			if (buf_logging_enabled) {
+				BUF_LOG("[BUF] %llu tid=%llu EVICT block_id=%lld type=%s freed_bytes=%llu pool_usage=%llu\n",
+				        (unsigned long long)BufLogTimestamp(),
+				        (unsigned long long)BufLogThreadId(),
+				        (long long)evicted_block_id,
+				        FileBufferTypeToString(evicted_type),
+				        (unsigned long long)evicted_size,
+				        (unsigned long long)GetUsedMemory());
+			}
 			found = true;
 			return false;
 		}
 
 		// release the memory and mark the block as unloaded
 		handle->Unload(lock);
+		if (buf_logging_enabled) {
+			BUF_LOG("[BUF] %llu tid=%llu EVICT block_id=%lld type=%s freed_bytes=%llu pool_usage=%llu\n",
+			        (unsigned long long)BufLogTimestamp(),
+			        (unsigned long long)BufLogThreadId(),
+			        (long long)evicted_block_id,
+			        FileBufferTypeToString(evicted_type),
+			        (unsigned long long)evicted_size,
+			        (unsigned long long)GetUsedMemory());
+		}
 
 		if (memory_usage.GetUsedMemory(MemoryUsageCaches::NO_FLUSH) <= memory_limit) {
 			found = true;
@@ -424,6 +482,14 @@ idx_t BufferPool::PurgeAgedBlocks(uint32_t max_age_sec) {
 	idx_t purged_bytes = 0;
 	for (auto &queue : queues) {
 		purged_bytes += PurgeAgedBlocksInternal(*queue, max_age_sec, now, limit);
+	}
+	if (db_instance && Settings::Get<EnableBufferLoggingSetting>(*db_instance)) {
+		BUF_LOG("[BUF] %llu tid=%llu AGED_PURGE max_age_sec=%u purged_bytes=%llu pool_usage=%llu\n",
+		        (unsigned long long)BufLogTimestamp(),
+		        (unsigned long long)BufLogThreadId(),
+		        max_age_sec,
+		        (unsigned long long)purged_bytes,
+		        (unsigned long long)GetUsedMemory());
 	}
 	return purged_bytes;
 }
@@ -491,6 +557,7 @@ void BufferPool::PurgeQueue(const BlockHandle &block) {
 	const auto queue_sleep_micros =
 	    Settings::Get<DebugEvictionQueueSleepMicroSecondsSetting>(buffer_manager.GetDatabase());
 	eviction_queue.debug_eviction_queue_sleep = queue_sleep_micros;
+	eviction_queue.memory_logging_enabled = Settings::Get<EnableBufferLoggingSetting>(buffer_manager.GetDatabase());
 	eviction_queue.Purge();
 }
 
