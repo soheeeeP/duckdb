@@ -44,6 +44,7 @@ inline void SetBufLogFile(const char *path) {
 		FILE *_buf_log_f = duckdb::BufLogFile();                                                                       \
 		if (_buf_log_f) {                                                                                              \
 			fprintf(_buf_log_f, fmt, ##__VA_ARGS__);                                                                   \
+			fflush(_buf_log_f);                                                                                        \
 		}                                                                                                              \
 	} while (0)
 

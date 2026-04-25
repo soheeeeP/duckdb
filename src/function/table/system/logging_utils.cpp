@@ -6,6 +6,7 @@
 #include "duckdb/logging/log_manager.hpp"
 #include "duckdb/logging/logging.hpp"
 #include "duckdb/main/client_context.hpp"
+#include "duckdb/main/config.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/storage/buffer/buffer_log.hpp"
 
@@ -68,6 +69,8 @@ static void EnableBufferLogging(ClientContext &context, TableFunctionInput &data
 		auto it = bind_data.storage_config.find("path");
 		if (it != bind_data.storage_config.end()) {
 			SetBufLogFile(it->second.ToString().c_str());
+			DBConfig::GetConfig(*context.db).SetOptionByName(EnableBufferLoggingSetting::Name,
+			                                                 Value::BOOLEAN(true));
 		}
 	}
 
